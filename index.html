@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FitCoach TMA</title>
+  <!-- Подключаем официальный скрипт Telegram Mini Apps -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background-color: var(--tg-theme-bg-color, #0f172a);
+      color: var(--tg-theme-text-color, #f8fafc);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .card {
+      background-color: var(--tg-theme-secondary-bg-color, #1e293b);
+    }
+    .btn-primary {
+      background-color: var(--tg-theme-button-color, #3b82f6);
+      color: var(--tg-theme-button-text-color, #ffffff);
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-24">
+
+  <!-- Верхняя панель с переключением ролей -->
+  <header class="sticky top-0 z-20 backdrop-blur-md bg-slate-900/90 border-b border-slate-800 px-4 py-3">
+    <div class="flex items-center justify-between max-w-md mx-auto">
+      <div>
+        <div class="text-xs text-slate-400" id="tgUserLabel">Тестовый режим</div>
+        <div class="font-bold text-base">Базовая силовая</div>
+      </div>
+      <div class="flex bg-slate-800 p-1 rounded-xl text-xs font-semibold">
+        <button id="roleClientBtn" onclick="setRole('client')" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white transition">
+          Подопечный
+        </button>
+        <button id="roleCoachBtn" onclick="setRole('coach')" class="px-3 py-1.5 rounded-lg text-slate-300 transition">
+          Тренер (Live)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-md mx-auto px-4 pt-4 space-y-4">
+
+    <!-- Индикатор прогресса / опыта (для клиента) -->
+    <div id="clientStatsBox" class="card rounded-2xl p-4 border border-slate-800">
+      <div class="flex justify-between items-center mb-2">
+        <span class="text-xs font-medium text-slate-400">Прогресс тренировки</span>
+        <span class="text-xs font-bold text-emerald-400" id="xpCounter">0 XP</span>
+      </div>
+      <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
+        <div id="progressBar" class="bg-gradient-to-r from-blue-500 to-emerald-400 h-full transition-all duration-300" style="width: 0%"></div>
+      </div>
+      <div class="flex justify-between text-[11px] text-slate-400 mt-2">
+        <span id="setsDoneText">Выполнено подходов: 0 из 16</span>
+        <span id="tonnageText">Тоннаж: 0 кг</span>
+      </div>
+    </div>
+
+    <!-- Таймер отдыха (появляется после отметки подхода) -->
+    <div id="restTimerBox" class="hidden card rounded-2xl p-3.5 border border-blue-500/40 bg-blue-950/30 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-blue-600/20 text-blue-400 flex items-center justify-center font-bold text-sm">⏱</div>
+        <div>
+          <div class="text-xs text-blue-300 font-medium">Отдых между подходами</div>
+          <div class="text-lg font-bold tracking-wider" id="timerDisplay">01:30</div>
+        </div>
+      </div>
+      <div class="flex gap-2">
+        <button onclick="addTimer(30)" class="px-2.5 py-1.5 rounded-lg bg-slate-800 text-xs font-semibold">+30с</button>
+        <button onclick="stopTimer()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-400">Сброс</button>
+      </div>
+    </div>
+
+    <!-- Плашка подсказки в режиме тренера -->
+    <div id="coachBanner" class="hidden rounded-2xl p-3.5 bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+      <b>Режим Live-управления:</b> меняй рабочие веса и повторения ниже — изменения сразу отобразятся в интерфейсе подопечного.
+    </div>
+
+    <!-- Список упражнений -->
+    <div id="exercisesList" class="space-y-3"></div>
+
+    <!-- Блок инфографики прогрессии -->
+    <div class="card rounded-2xl p-4 border border-slate-800">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-bold text-sm">Динамика рабочих весов (4 недели)</h3>
+        <select id="chartExerciseSelect" onchange="renderChart()" class="bg-slate-800 text-xs rounded-lg px-2 py-1 border border-slate-700 outline-none">
+          <option value="deadlift">Становая тяга</option>
+          <option value="squat">Присед</option>
+          <option value="bench">Жим лёжа</option>
+          <option value="pullups">Подтягивания</option>
+        </select>
+      </div>
+      <div id="chartContainer" class="h-32 flex items-end justify-between gap-2 pt-4 px-2"></div>
+    </div>
+
+    <!-- Кнопка сброса тестовых данных -->
+    <div class="pt-2 pb-6 text-center">
+      <button onclick="resetDemo()" class="text-xs text-slate-500 underline">Сбросить тестовый прогресс</button>
+    </div>
+
+  </main>
+
+  <!-- Модальное окно быстрой связи с тренером -->
+  <div id="feedbackModal" class="hidden fixed inset-0 z-50 bg-black/70 flex items-end justify-center p-4">
+    <div class="card w-full max-w-md rounded-2xl p-4 border border-slate-700 space-y-3">
+      <div class="flex justify-between items-center">
+        <h4 class="font-bold text-sm" id="feedbackTitle">Отклик тренеру</h4>
+        <button onclick="closeFeedback()" class="text-slate-400 text-lg">&times;</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2 text-xs">
+        <button onclick="sendQuickFeedback('Легко, можно добавить вес')" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-left">🟢 Идёт легко (+вес)</button>
+        <button onclick="sendQuickFeedback('Тяжело, на пределе')" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-left">🟡 На пределе (RPE 9)</button>
+        <button onclick="sendQuickFeedback('Не тяну заявленный вес')" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-left">🔴 Слишком тяжело</button>
+        <button onclick="sendQuickFeedback('Дискомфорт / нужна замена')" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-left">⚠️ Нужна замена</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Инициализация Telegram WebApp
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      const user = tg.initDataUnsafe?.user;
+      if (user) {
+        document.getElementById('tgUserLabel').textContent = `Атлет: ${user.first_name}`;
+      }
+    }
+
+    // Стартовые данные по 4 упражнениям
+    const defaultData = [
+      {
+        id: 'pullups',
+        name: 'Подтягивания',
+        muscle: 'Спина • Бицепс',
+        weight: 10,
+        unit: 'кг (доп.)',
+        reps: 8,
+        rest: 90,
+        note: 'Полная амплитуда, без рывков в нижней точке',
+        history: [0, 5, 7.5, 10],
+        sets: [false, false, false, false]
+      },
+      {
+        id: 'deadlift',
+        name: 'Становая тяга',
+        muscle: 'Задняя цепь • Спина',
+        weight: 110,
+        unit: 'кг',
+        reps: 6,
+        rest: 150,
+        note: 'Спина нейтральная, съём ногами',
+        history: [95, 100, 105, 110],
+        sets: [false, false, false, false]
+      },
+      {
+        id: 'squat',
+        name: 'Присед со штангой',
+        muscle: 'Квадрицепс • Ягодичные',
+        weight: 90,
+        unit: 'кг',
+        reps: 8,
+        rest: 120,
+        note: 'До параллели, колени по носкам',
+        history: [75, 80, 85, 90],
+        sets: [false, false, false, false]
+      },
+      {
+        id: 'bench',
+        name: 'Жим лёжа',
+        muscle: 'Грудные • Трицепс',
+        weight: 75,
+        unit: 'кг',
+        reps: 8,
+        rest: 120,
+        note: 'Лопатки сведены, лёгкий мост',
+        history: [65, 70, 72.5, 75],
+        sets: [false, false, false, false]
+      }
+    ];
+
+    let state = JSON.parse(localStorage.getItem('fitcoach_demo_v1')) || JSON.parse(JSON.stringify(defaultData));
+    let currentRole = 'client';
+    let timerInterval = null;
+    let timerSeconds = 0;
+    let activeFeedbackExercise = '';
+
+    function saveState() {
+      localStorage.setItem('fitcoach_demo_v1', JSON.stringify(state));
+    }
+
+    function setRole(role) {
+      currentRole = role;
+      document.getElementById('roleClientBtn').className = role === 'client'
+        ? 'px-3 py-1.5 rounded-lg bg-blue-600 text-white transition'
+        : 'px-3 py-1.5 rounded-lg text-slate-300 transition';
+      document.getElementById('roleCoachBtn').className = role === 'coach'
+        ? 'px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold transition'
+        : 'px-3 py-1.5 rounded-lg text-slate-300 transition';
+
+      document.getElementById('coachBanner').classList.toggle('hidden', role !== 'coach');
+      render();
+    }
+
+    function toggleSet(exIndex, setIndex) {
+      if (currentRole !== 'client') return;
+      state[exIndex].sets[setIndex] = !state[exIndex].sets[setIndex];
+      if (state[exIndex].sets[setIndex]) {
+        if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+        startTimer(state[exIndex].rest);
+      }
+      saveState();
+      render();
+    }
+
+    function updateParam(exIndex, field, delta) {
+      if (field === 'weight') {
+        state[exIndex].weight = Math.max(0, +(state[exIndex].weight + delta).toFixed(1));
+        state[exIndex].history[3] = state[exIndex].weight;
+      } else if (field === 'reps') {
+        state[exIndex].reps = Math.max(1, state[exIndex].reps + delta);
+      }
+      if (tg?.HapticFeedback) tg.HapticFeedback.selectionChanged();
+      saveState();
+      render();
+      renderChart();
+    }
+
+    function startTimer(sec) {
+      clearInterval(timerInterval);
+      timerSeconds = sec;
+      document.getElementById('restTimerBox').classList.remove('hidden');
+      updateTimerText();
+      timerInterval = setInterval(() => {
+        timerSeconds--;
+        if (timerSeconds <= 0) {
+          stopTimer();
+          if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+        } else {
+          updateTimerText();
+        }
+      }, 1000);
+    }
+
+    function addTimer(sec) {
+      timerSeconds += sec;
+      updateTimerText();
+    }
+
+    function stopTimer() {
+      clearInterval(timerInterval);
+      document.getElementById('restTimerBox').classList.add('hidden');
+    }
+
+    function updateTimerText() {
+      const m = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+      const s = String(timerSeconds % 60).padStart(2, '0');
+      document.getElementById('timerDisplay').textContent = `${m}:${s}`;
+    }
+
+    function openFeedback(exName) {
+      activeFeedbackExercise = exName;
+      document.getElementById('feedbackTitle').textContent = `Отклик: ${exName}`;
+      document.getElementById('feedbackModal').classList.remove('hidden');
+    }
+
+    function closeFeedback() {
+      document.getElementById('feedbackModal').classList.add('hidden');
+    }
+
+    function sendQuickFeedback(msg) {
+      closeFeedback();
+      const text = `Отправлено тренеру по упражнению «${activeFeedbackExercise}»: ${msg}`;
+      if (tg?.showAlert) {
+        tg.showAlert(text);
+      } else {
+        alert(text);
+      }
+    }
+
+    function resetDemo() {
+      state = JSON.parse(JSON.stringify(defaultData));
+      saveState();
+      stopTimer();
+      render();
+      renderChart();
+    }
+
+    function render() {
+      const container = document.getElementById('exercisesList');
+      container.innerHTML = '';
+
+      let totalSets = 0;
+      let doneSets = 0;
+      let tonnage = 0;
+
+      state.forEach((ex, exIndex) => {
+        totalSets += ex.sets.length;
+        ex.sets.forEach(s => {
+          if (s) {
+            doneSets++;
+            tonnage += ex.weight * ex.reps;
+          }
+        });
+
+        const card = document.createElement('div');
+        card.className = 'card rounded-2xl p-4 border border-slate-800 space-y-3';
+
+        const setsHtml = ex.sets.map((done, setIdx) => `
+          <button onclick="toggleSet(${exIndex}, ${setIdx})"
+            class="h-11 rounded-xl font-bold text-xs flex flex-col items-center justify-center border transition ${
+              done
+                ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                : 'bg-slate-800/80 border-slate-700 text-slate-300'
+            }">
+            <span>Подход ${setIdx + 1}</span>
+            <span class="text-[11px] opacity-80">${done ? '✓ Готово' : `${ex.reps} повт.`}</span>
+          </button>
+        `).join('');
+
+        const coachControls = currentRole === 'coach' ? `
+          <div class="pt-2 border-t border-slate-800 grid grid-cols-2 gap-2 text-xs">
+            <div class="bg-slate-900/80 p-2 rounded-xl flex items-center justify-between">
+              <span class="text-slate-400">Вес:</span>
+              <div class="flex items-center gap-1.5">
+                <button onclick="updateParam(${exIndex}, 'weight', -2.5)" class="w-7 h-7 rounded-lg bg-slate-800 font-bold">-</button>
+                <span class="font-bold w-11 text-center">${ex.weight}</span>
+                <button onclick="updateParam(${exIndex}, 'weight', 2.5)" class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-bold">+</button>
+              </div>
+            </div>
+            <div class="bg-slate-900/80 p-2 rounded-xl flex items-center justify-between">
+              <span class="text-slate-400">Повт:</span>
+              <div class="flex items-center gap-1.5">
+                <button onclick="updateParam(${exIndex}, 'reps', -1)" class="w-7 h-7 rounded-lg bg-slate-800 font-bold">-</button>
+                <span class="font-bold w-7 text-center">${ex.reps}</span>
+                <button onclick="updateParam(${exIndex}, 'reps', 1)" class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-bold">+</button>
+              </div>
+            </div>
+          </div>
+        ` : '';
+
+        card.innerHTML = `
+          <div class="flex justify-between items-start">
+            <div>
+              <div class="text-[11px] text-blue-400 font-medium">${ex.muscle}</div>
+              <h2 class="font-bold text-base">${ex.name}</h2>
+            </div>
+            <div class="text-right">
+              <div class="text-sm font-extrabold text-white">${ex.weight} ${ex.unit}</div>
+              <div class="text-xs text-slate-400">4 × ${ex.reps} повт.</div>
+            </div>
+          </div>
+          <p class="text-xs text-slate-400 bg-slate-900/60 px-3 py-2 rounded-xl">${ex.note}</p>
+          <div class="grid grid-cols-4 gap-2">
+            ${setsHtml}
+          </div>
+          ${coachControls}
+          ${currentRole === 'client' ? `
+            <div class="flex justify-end">
+              <button onclick="openFeedback('${ex.name}')" class="text-[11px] text-slate-400 hover:text-blue-400">
+                💬 Сообщить тренеру о весе
+              </button>
+            </div>
+          ` : ''}
+        `;
+        container.appendChild(card);
+      });
+
+      const pct = Math.round((doneSets / totalSets) * 100);
+      document.getElementById('progressBar').style.width = `${pct}%`;
+      document.getElementById('xpCounter').textContent = `${doneSets * 25} XP`;
+      document.getElementById('setsDoneText').textContent = `Выполнено подходов: ${doneSets} из ${totalSets}`;
+      document.getElementById('tonnageText').textContent = `Тоннаж: ${tonnage} кг`;
+    }
+
+    function renderChart() {
+      const selectedId = document.getElementById('chartExerciseSelect').value;
+      const ex = state.find(item => item.id === selectedId);
+      const container = document.getElementById('chartContainer');
+      const maxVal = Math.max(...ex.history, 1);
+
+      container.innerHTML = ex.history.map((val, i) => {
+        const heightPct = Math.max(20, Math.round((val / maxVal) * 100));
+        const isCurrent = i === 3;
+        return `
+          <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <span class="text-[11px] font-bold ${isCurrent ? 'text-emerald-400' : 'text-slate-300'}">${val} кг</span>
+            <div class="w-full rounded-t-lg transition-all duration-300 ${isCurrent ? 'bg-emerald-500' : 'bg-blue-600/60'}" style="height: ${heightPct}%"></div>
+            <span class="text-[10px] text-slate-500">Нед ${i + 1}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    render();
+    renderChart();
+  </script>
+</body>
+</html>
